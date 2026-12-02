@@ -53,19 +53,35 @@ async function routeBackend(ctx) {
 }
 
 let failures = 0;
+// Safari on iPhone draws no picker icon inside date/time fields; hide Chromium's so screenshots look like the phone.
+const PHONE_LOOK = () => document.addEventListener('DOMContentLoaded', () => {
+  const st = document.createElement('style');
+  st.textContent = 'input::-webkit-calendar-picker-indicator{display:none}';
+  document.head.appendChild(st);
+});
+async function snap(pg, name, calm) {
+  if (calm) await pg.waitForSelector('#toast', { state: 'hidden', timeout: 4000 }).catch(() => {});
+  await pg.evaluate(() => Promise.race([
+    Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))),
+    new Promise(r => setTimeout(r, 1500))
+  ]));
+  await pg.waitForTimeout(100);
+  await pg.screenshot({ path: path.join(OUT, name) });
+}
 async function step(name, fn) {
   try { await fn(); console.log('ok  -', name); }
   catch (e) { failures++; console.log('FAIL -', name); console.log(e && e.stack || e); }
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--lang=ko-KR'] });
   const iphone = {
-    viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'ko-KR', timezoneId: 'Asia/Seoul',
-    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'
+    viewport: { width: 402, height: 874 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'ko-KR', timezoneId: 'Asia/Seoul',
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1'
   };
   // ---------------- Safari (not installed yet) ----------------
   const ctx = await browser.newContext(iphone);
+  await ctx.addInitScript(PHONE_LOOK);
   await routeBackend(ctx);
   const page = await ctx.newPage();
   const errors = [];
@@ -87,7 +103,7 @@ async function step(name, fn) {
     await page.waitForSelector('#suInstall:not([hidden])');
     assert(await page.isVisible('#suCopy'));
     assert.strictEqual(new URL(page.url()).search, '', 'connect link removed from the address bar');
-    await page.screenshot({ path: path.join(OUT, '01-install.png') });
+    await snap(page, '01-install.png');
   });
   await step('skip to connect; bad and /dev URLs are refused', async () => {
     await page.click('#suSkip');
@@ -99,7 +115,7 @@ async function step(name, fn) {
     await page.fill('#suUrl', URL_OK.replace('/exec', '/dev'));
     await page.click('#suGo');
     assert((await page.textContent('#suErr')).includes('/exec'));
-    await page.screenshot({ path: path.join(OUT, '02-connect-error.png') });
+    await snap(page, '02-connect-error.png');
   });
   await step('connects and shows events, holidays, bars', async () => {
     await page.fill('#suUrl', URL_OK);
@@ -115,7 +131,7 @@ async function step(name, fn) {
     const memo = await page.evaluate(() => [...document.querySelectorAll('.holb')].find(h => h.textContent === '동지').className);
     assert(memo.includes('memo'), 'observance (not a day off) is gray');
     await page.waitForTimeout(400);
-    await page.screenshot({ path: path.join(OUT, '03-month.png') });
+    await snap(page, '03-month.png', true);
   });
   await step('settings sheet: notifications explained as home-screen only in Safari', async () => {
     await page.click('#menuBtn');
@@ -123,7 +139,7 @@ async function step(name, fn) {
     assert(await page.isDisabled('#stPush'));
     assert((await page.textContent('#stPushHint')).includes('홈 화면'));
     assert.strictEqual(await page.textContent('#stEmail'), 'tester@gmail.com');
-    await page.screenshot({ path: path.join(OUT, '04-settings-safari.png') });
+    await snap(page, '04-settings-safari.png');
     await page.click('#stDone');
   });
   await step('day card for the recurring event, edit memo -> only that day changes', async () => {
@@ -133,7 +149,7 @@ async function step(name, fn) {
     await page.waitForSelector('#dc:not([hidden])');
     await page.waitForSelector('#dcList >> text=양도세 점검');
     assert((await page.textContent('#dcList')).includes('증권사 확인'), 'memo shown as plain text');
-    await page.screenshot({ path: path.join(OUT, '05-daycard.png') });
+    await snap(page, '05-daycard.png', true);
     await page.click('#dcList li.tap');
     await page.waitForSelector('#qa:not([hidden])');
     assert.strictEqual(await page.textContent('#qaHead'), '일정 편집');
@@ -143,7 +159,7 @@ async function step(name, fn) {
     assert.strictEqual(world.log.filter(l => l.method !== 'GET').length, 0, 'unchanged edit sends nothing');
     await page.click('#dcList li.tap');
     await page.fill('#qaMemo', '증권사 확인\n12월분만 메모 수정');
-    await page.screenshot({ path: path.join(OUT, '06-edit.png') });
+    await snap(page, '06-edit.png', true);
     await page.click('#qaSave');
     await page.waitForSelector('#qa', { state: 'hidden' });
     const w = world.log.filter(l => l.method === 'PATCH');
@@ -162,7 +178,7 @@ async function step(name, fn) {
     await longPress('.ev[data-eid="a1"]');
     await page.waitForSelector('#qm:not([hidden])');
     await page.click('#qmNext');
-    await page.screenshot({ path: path.join(OUT, '07-quick.png') });
+    await snap(page, '07-quick.png', true);
     await page.click('#qmSave');
     await page.waitForSelector('#qm', { state: 'hidden' });
     await page.waitForSelector('#toast:not([hidden]) >> text=12월 5일로 옮겼어요');
@@ -198,7 +214,7 @@ async function step(name, fn) {
     await page.waitForSelector('#qa:not([hidden])');
     await page.fill('#qk', '금 7시 친구 저녁');
     await page.waitForSelector('#qkHint:not([hidden])');
-    await page.screenshot({ path: path.join(OUT, '08-oneline.png') });
+    await snap(page, '08-oneline.png');
     world.log.length = 0;
     await page.click('#qaSave');
     await page.waitForSelector('#qa', { state: 'hidden' });
@@ -261,13 +277,13 @@ async function step(name, fn) {
     await page.reload();
     await page.waitForSelector('.ev >> text=치과', { timeout: 8000 });
     await page.waitForTimeout(500);
-    await page.screenshot({ path: path.join(OUT, '09-offline.png') });
+    await snap(page, '09-offline.png');
     await ctx.setOffline(false); offline = false;
   });
   await step('month picker opens and jumps', async () => {
     await page.click('#ttlBtn');
     await page.waitForSelector('#mp:not([hidden])');
-    await page.screenshot({ path: path.join(OUT, '10-monthpicker.png') });
+    await snap(page, '10-monthpicker.png', true);
     await page.click('#mpGrid button:nth-child(3)');
     await page.waitForFunction(() => document.getElementById('ttl').textContent === '2026년 3월', null, { timeout: 5000 });
   });
@@ -281,6 +297,7 @@ async function step(name, fn) {
   const SUB = { endpoint: 'https://web.push.apple.com/QFAKE-' + crypto.randomBytes(4).toString('hex'), expirationTime: null, keys: { p256dh: rcv.getPublicKey().toString('base64url'), auth: auth.toString('base64url') } };
   world.receivers[SUB.endpoint] = true;
   const ctx2 = await browser.newContext(iphone);
+  await ctx2.addInitScript(PHONE_LOOK);
   await ctx2.grantPermissions(['notifications'], { origin: 'http://localhost:8765' });
   await routeBackend(ctx2);
   await ctx2.addInitScript(sub => {
@@ -309,7 +326,7 @@ async function step(name, fn) {
     await p2.click('#suGo');
     await p2.waitForSelector('#setup', { state: 'hidden' });
     await p2.waitForSelector('#st:not([hidden])', { timeout: 5000 }); // first connect offers notifications
-    await p2.screenshot({ path: path.join(OUT, '11-settings-standalone.png') });
+    await snap(p2, '11-settings-standalone.png');
   });
   await step('turn on 8 AM notifications, then send a test push that decrypts', async () => {
     await p2.click('#stPush', { force: true });
@@ -325,7 +342,7 @@ async function step(name, fn) {
     const last = world.pushes[world.pushes.length - 1];
     const msg = JSON.parse(ece.decrypt(last.body, { version: 'aes128gcm', privateKey: rcv, authSecret: auth }).toString());
     assert(msg.title === '오늘 일정 1개' && msg.body === '15:00 치과', JSON.stringify(msg));
-    await p2.screenshot({ path: path.join(OUT, '12-settings-on.png') });
+    await snap(p2, '12-settings-on.png');
     // (showing the notification itself is covered by tests/sw.test.js; headless Chromium blocks notifications)
   });
   await step('turning notifications off unregisters this phone', async () => {
@@ -338,7 +355,7 @@ async function step(name, fn) {
     await p2.goto(BASE + '?today=1');
     await p2.waitForSelector('#dc:not([hidden])');
     await p2.waitForSelector('#dcList >> text=치과');
-    await p2.screenshot({ path: path.join(OUT, '13-today-card.png') });
+    await snap(p2, '13-today-card.png');
   });
   assert.deepStrictEqual(errors2, [], 'no page errors (standalone)');
   await browser.close();
