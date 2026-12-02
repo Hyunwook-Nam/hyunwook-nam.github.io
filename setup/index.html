@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>연결 프로그램 설치</title>
+<meta name="description" content="캘린더 앱을 구글 캘린더에 연결하는 Apps Script 설치 안내">
+<link rel="icon" href="../icons/icon.svg" type="image/svg+xml">
+<style>
+:root{color-scheme:light;--ink:#000;--ink2:#3c3c43;--mute:#8e8e93;--faint:#c7c7cc;--sep:rgba(60,60,67,.29);--grp:#f2f2f7;--blue:#007aff;--red:#ff3b30;--green:#34c759}
+*{box-sizing:border-box}
+body{margin:0;background:var(--grp);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard","Malgun Gothic",system-ui,sans-serif;letter-spacing:-.01em;-webkit-font-smoothing:antialiased;word-break:keep-all;overflow-wrap:anywhere}
+main{max-width:680px;margin:0 auto;padding:40px 16px 64px}
+.top{display:flex;align-items:center;gap:14px;margin-bottom:8px}
+.top img{width:52px;height:52px;border-radius:12px;box-shadow:0 0 0 .5px rgba(0,0,0,.08),0 3px 10px rgba(0,0,0,.07)}
+h1{font-size:28px;line-height:1.2;margin:0;letter-spacing:-.02em}
+.lead{color:var(--ink2);margin:14px 2px 28px}
+ol{list-style:none;margin:0;padding:0;counter-reset:s}
+li.step{counter-increment:s;background:#fff;border-radius:14px;padding:18px 20px 18px 62px;margin-bottom:14px;position:relative}
+li.step::before{content:counter(s);position:absolute;left:20px;top:18px;width:28px;height:28px;border-radius:50%;background:var(--blue);color:#fff;font-size:15px;font-weight:600;display:grid;place-items:center}
+li.step h2{font-size:18px;margin:1px 0 6px;letter-spacing:-.01em}
+li.step p{margin:6px 0;color:var(--ink2)}
+li.step ul{margin:8px 0 0;padding-left:20px;color:var(--ink2)}
+li.step ul li{margin:4px 0}
+b{color:var(--ink)}
+.en{color:var(--mute);font-size:14px}
+kbd{font:inherit;font-size:14px;background:var(--grp);border-radius:6px;padding:1px 7px;color:var(--ink)}
+.btn{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 18px;border:0;border-radius:11px;background:var(--blue);color:#fff;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;margin:8px 8px 2px 0}
+.btn.gray{background:rgba(120,120,128,.12);color:var(--ink)}
+.btn:hover{filter:brightness(1.06)}
+.ok{color:#1f9d4c;font-weight:600;margin-left:4px}
+input{width:100%;font:inherit;font-size:15px;padding:12px 14px;border:1px solid #d1d1d6;border-radius:10px;margin-top:8px;outline:0}
+input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(0,122,255,.15)}
+#qrWrap{display:flex;gap:20px;align-items:center;margin-top:14px;flex-wrap:wrap}
+#qr svg,#qr img{display:block;width:200px;height:200px;border-radius:10px;background:#fff;box-shadow:0 0 0 1px #e5e5ea}
+#qrNote{color:var(--ink2);flex:1;min-width:200px;margin:0}
+.err{color:var(--red);font-size:15px;margin-top:6px}
+.note{font-size:14px;color:var(--mute);margin-top:26px;text-align:center}
+@media(max-width:520px){li.step{padding:16px 16px 16px 54px}li.step::before{left:14px;top:16px}}
+</style>
+</head>
+<body>
+<main>
+  <div class="top"><img src="../icons/icon-192.png" alt=""><h1>연결 프로그램 설치</h1></div>
+  <p class="lead">캘린더 앱이 구글 캘린더를 읽고 쓰고, 매일 아침 8시에 알림을 보내려면 내 구글 계정 안에 작은 프로그램(Apps Script)이 하나 있어야 해요. <b>컴퓨터에서</b> 아래 순서대로 한 번만 하면 돼요. 10분쯤 걸려요.</p>
+  <ol>
+    <li class="step">
+      <h2>코드 복사</h2>
+      <p>아래 버튼을 누르면 프로그램 코드가 복사돼요.</p>
+      <button class="btn" id="copy" type="button">코드 복사</button><span class="ok" id="copied" hidden>복사됨 ✓</span>
+      <a class="btn gray" href="../backend/Code.js" target="_blank" rel="noopener">코드 보기</a>
+      <p class="err" id="copyErr" hidden>복사가 안 되면 '코드 보기'를 열고 <kbd>Ctrl</kbd>+<kbd>A</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> 하세요. (맥은 <kbd>⌘</kbd>)</p>
+    </li>
+    <li class="step">
+      <h2>Apps Script 새 프로젝트 열기</h2>
+      <p>캘린더를 쓰는 구글 계정으로 로그인된 상태에서 아래 버튼을 누르고, 왼쪽 위 <b>+ 새 프로젝트</b> <span class="en">(New project)</span>를 누르세요.</p>
+      <a class="btn" href="https://script.google.com/home" target="_blank" rel="noopener">Apps Script 열기</a>
+    </li>
+    <li class="step">
+      <h2>코드 붙여넣고 저장</h2>
+      <ul>
+        <li>편집기에 이미 있는 글자를 모두 지워요: 편집기 안을 한 번 누르고 <kbd>Ctrl</kbd>+<kbd>A</kbd> → <kbd>Delete</kbd></li>
+        <li><kbd>Ctrl</kbd>+<kbd>V</kbd>로 붙여넣기 → <kbd>Ctrl</kbd>+<kbd>S</kbd>로 저장 (맥은 <kbd>⌘</kbd>)</li>
+        <li>왼쪽 위 <b>제목 없는 프로젝트</b>를 눌러 이름을 <b>캘린더 연결</b>로 바꿔도 좋아요.</li>
+      </ul>
+    </li>
+    <li class="step">
+      <h2>점검 실행 (권한 허용)</h2>
+      <ul>
+        <li>위쪽 <b>디버그</b> 버튼 오른쪽의 함수 이름 칸에서 <b>checkSetup</b>을 고르고 <b>실행</b> <span class="en">(Run)</span>을 눌러요.</li>
+        <li><b>권한 검토</b> <span class="en">(Review permissions)</span> → 내 구글 계정 선택</li>
+        <li>"Google에서 확인하지 않은 앱" 화면이 나오면 왼쪽 아래 <b>고급</b> <span class="en">(Advanced)</span> → <b>캘린더 연결(으)로 이동(안전하지 않음)</b>을 눌러요. 내가 만든 프로그램이라 괜찮아요.</li>
+        <li><b>모두 선택</b>에 체크하고 <b>계속</b> / <b>허용</b>을 눌러요.</li>
+        <li>아래 실행 로그에 <b>암호 기능: 정상</b>, <b>구글 캘린더: 정상</b>이 보이면 성공이에요.</li>
+      </ul>
+    </li>
+    <li class="step">
+      <h2>웹 앱으로 배포</h2>
+      <ul>
+        <li>오른쪽 위 파란 <b>배포</b> <span class="en">(Deploy)</span> → <b>새 배포</b> <span class="en">(New deployment)</span></li>
+        <li>왼쪽 <b>유형 선택</b> 옆 톱니바퀴 → <b>웹 앱</b> <span class="en">(Web app)</span></li>
+        <li><b>다음 사용자 인증 정보로 실행</b>: <b>나</b> <span class="en">(Execute as: Me)</span></li>
+        <li><b>액세스 권한이 있는 사용자</b>: <b>모든 사용자</b> <span class="en">(Who has access: Anyone)</span> — 연결 열쇠가 있어야만 쓸 수 있으니 안전해요.</li>
+        <li><b>배포</b>를 누르고, 나오는 <b>웹 앱 URL</b> 아래 <b>복사</b>를 눌러요. 끝이 <b>/exec</b>인 주소예요.</li>
+      </ul>
+    </li>
+    <li class="step">
+      <h2>주소를 아이폰으로 보내기</h2>
+      <p>복사한 웹 앱 주소를 여기에 붙여넣으면 QR 코드가 나와요. 아이폰 카메라로 찍으면 앱이 열리고, 안내대로 홈 화면에 추가하면 돼요.</p>
+      <input id="url" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" spellcheck="false" aria-label="웹 앱 주소">
+      <p class="err" id="urlErr" hidden></p>
+      <div id="qrWrap" hidden><div id="qr"></div><p id="qrNote">아이폰 <b>카메라</b>로 이 QR을 찍고, 화면에 뜨는 노란 링크를 누르세요. 그다음 <b>연결 주소 복사하기</b> → 홈 화면에 추가 → 앱에서 <b>붙여넣기</b> 순서예요.</p></div>
+    </li>
+  </ol>
+  <p class="note">비밀 값은 코드에 들어 있지 않아요. 연결 열쇠는 처음 연결할 때 만들어져 내 Apps Script와 내 휴대폰에만 저장돼요.</p>
+</main>
+<script src="qrcode.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+$("copy").onclick = async () => {
+  try {
+    const code = await (await fetch("../backend/Code.js", { cache: "no-store" })).text();
+    if (!/function doPost/.test(code)) throw new Error("bad");
+    await navigator.clipboard.writeText(code);
+    $("copied").hidden = false; $("copyErr").hidden = true;
+  } catch (e) { $("copyErr").hidden = false; }
+};
+$("url").addEventListener("input", () => {
+  const v = $("url").value.trim(), ok = /^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[\w-]+\/exec$/.test(v);
+  $("urlErr").hidden = !v || ok;
+  $("urlErr").textContent = /\/dev$/.test(v) ? "끝이 /dev인 주소는 시험용이에요. 배포 창의 '웹 앱 URL'(끝이 /exec)을 복사해 주세요." : "주소는 https://script.google.com/macros/s/…/exec 모양이어야 해요.";
+  $("qrWrap").hidden = !ok;
+  if (!ok) return;
+  const link = new URL("../", location.href).href + "?connect=" + encodeURIComponent(v);
+  try {
+    const qr = qrcode(0, "M"); qr.addData(link); qr.make();
+    $("qr").innerHTML = qr.createSvgTag(5, 4);
+  } catch (e) { $("qr").textContent = link; }
+});
+</script>
+</body>
+</html>
