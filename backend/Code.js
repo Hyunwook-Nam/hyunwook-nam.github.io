@@ -111,12 +111,20 @@ function calendarInfo_() {
       headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
     });
     var code = r.getResponseCode();
-    if (code !== 200) return { error: 'calendar_' + code };
+    if (code !== 200) return { error: calendarProblem_(code, r.getContentText()) };
     var j = JSON.parse(r.getContentText());
     return { summary: j.summary, timeZone: j.timeZone };
   } catch (err) {
     return { error: String((err && err.message) || err) };
   }
+}
+
+// 구글이 돌려준 오류를 사람이 고칠 수 있는 이유로 바꿉니다.
+function calendarProblem_(code, text) {
+  var t = String(text || '');
+  if (code === 403 && /SERVICE_DISABLED|accessNotConfigured|has not been used|is disabled/i.test(t)) return 'calendar_api_off';
+  if ((code === 401 || code === 403) && /insufficient|SCOPE/i.test(t)) return 'calendar_scope';
+  return 'calendar_' + code;
 }
 
 /* ============================== 캘린더 중계 ============================== */
@@ -455,7 +463,11 @@ function checkSetup() {
   var ok = selfTest_();
   Logger.log('암호 기능: ' + (ok ? '정상' : '문제 있음'));
   var info = calendarInfo_();
-  Logger.log('구글 캘린더: ' + (info.error ? '문제 있음 (' + info.error + ')' : '정상 (' + info.summary + ', ' + info.timeZone + ')'));
+  var fix = {
+    calendar_api_off: ' → 왼쪽 "서비스" 옆 + 를 눌러 Google Calendar API를 추가한 뒤 다시 실행하세요.',
+    calendar_scope: ' → 권한이 모자라요. 다시 실행해서 권한 창에서 "모두 선택" 후 허용하세요.'
+  }[info.error] || '';
+  Logger.log('구글 캘린더: ' + (info.error ? '문제 있음 (' + info.error + ')' + fix : '정상 (' + info.summary + ', ' + info.timeZone + ')'));
   var props = props_();
   Logger.log('휴대폰 앱 연결: ' + (props.getProperty('API_KEY') ? '연결됨' : '아직 안 됨'));
   Logger.log('알림 받는 기기: ' + getSubs_(props).length + '대');

@@ -316,4 +316,15 @@ test('checkSetup logs a readable report', () => {
   assert(g.logs.some(l => l.includes('구글 캘린더: 정상')), g.logs.join('\n'));
 });
 
+test('checkSetup says how to fix a switched-off Calendar API', () => {
+  const g = makeGas({ fetch: req => req.url.includes('/calendars/primary')
+    ? { code: 403, text: JSON.stringify({ error: { code: 403, message: 'Google Calendar API has not been used in project 123 before or it is disabled.', status: 'PERMISSION_DENIED', details: [{ reason: 'SERVICE_DISABLED' }] } }) }
+    : { code: 404, text: '' } });
+  g.ctx.checkSetup();
+  const line = g.logs.find(l => l.startsWith('구글 캘린더'));
+  assert(line.includes('calendar_api_off') && line.includes('Google Calendar API를 추가'), line);
+  const h = g.ctx.post({ op: 'hello', device: 'test' });
+  assert.strictEqual(h.calendarError, 'calendar_api_off');
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

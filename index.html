@@ -1398,7 +1398,7 @@ $("suGo").onclick = async () => {
     const j = await api("hello", {}, { timeout: 45000 });
     if (j.key) conn.key = j.key;
     if (!conn.key) throw new ApiError("claimed");
-    if (j.calendarError) throw new ApiError("calendar_auth", j.calendarError);
+    if (j.calendarError) throw new ApiError(j.calendarError === "calendar_api_off" ? "calendar_api_off" : "calendar_auth", j.calendarError);
     conn.email = j.calendar || ""; conn.vapid = j.vapidPublicKey || ""; conn.ver = j.version || 0;
     const first = !(prev && prev.key);
     LS.set("cal.conn", conn); connected = true;
@@ -1410,6 +1410,7 @@ $("suGo").onclick = async () => {
     const c = e && e.code;
     suFail(c === "claimed" ? "이 주소는 이미 다른 기기와 연결돼 있어요. 그 기기의 설정에서 '다른 기기용 연결 주소 복사'로 받은 주소를 붙여넣거나, 컴퓨터의 Apps Script에서 resetConnection을 실행한 뒤 다시 연결해 주세요."
       : c === "bad_response" ? "이 주소에서 답이 오지 않아요. 배포할 때 '액세스 권한이 있는 사용자'를 '모든 사용자'로 골랐는지 확인해 주세요."
+      : c === "calendar_api_off" ? "구글 캘린더 API가 꺼져 있어요. 컴퓨터의 Apps Script 편집기 왼쪽 '서비스' 옆 +에서 Google Calendar API를 추가해 주세요."
       : c === "calendar_auth" ? "구글 캘린더 권한이 없어요. Apps Script 편집기에서 checkSetup을 실행해 권한을 허용해 주세요."
       : c === "offline" || c === "network" ? "인터넷 연결을 확인해 주세요."
       : c === "timeout" ? "구글이 답하는 데 오래 걸려요. 한 번 더 눌러 주세요."
