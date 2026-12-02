@@ -127,7 +127,7 @@ async function step(name, fn) {
     const conn = await page.evaluate(() => JSON.parse(localStorage.getItem('cal.conn')));
     assert.strictEqual(conn.url, URL_OK); assert(conn.key && conn.key.length > 30); assert.strictEqual(conn.email, 'tester@gmail.com');
     const red = await page.evaluate(() => getComputedStyle(document.querySelector('.day[data-key="2026-12-25"] .n')).color);
-    assert.strictEqual(red, process.env.DARK ? 'rgb(255, 69, 58)' : 'rgb(255, 59, 48)', 'Christmas date is red (iOS system red)');
+    assert.strictEqual(red, 'rgb(255, 59, 48)', 'Christmas date is red, even when the phone is in dark mode');
     const memo = await page.evaluate(() => [...document.querySelectorAll('.holb')].find(h => h.textContent === '동지').className);
     assert(memo.includes('memo'), 'observance (not a day off) is gray');
     await page.waitForTimeout(400);
