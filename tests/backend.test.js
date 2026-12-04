@@ -316,6 +316,57 @@ test('checkSetup logs a readable report', () => {
   assert(g.logs.some(l => l.includes('구글 캘린더: 정상')), g.logs.join('\n'));
 });
 
+test('start alerts: one push when a timed event starts; not for all-day, declined, or opted-out phones', () => {
+  let t = Date.UTC(2026, 11, 3, 10, 20); // 19:20 KST
+  const SE = [
+    { id: 'laser', status: 'confirmed', summary: '레이저제모', location: '강남역', start: { dateTime: '2026-12-03T19:30:00+09:00' }, end: { dateTime: '2026-12-03T20:30:00+09:00' } },
+    { id: 'allday', status: 'confirmed', summary: '종일 일정', start: { date: '2026-12-03' }, end: { date: '2026-12-04' } },
+    { id: 'no', status: 'confirmed', summary: '거절한 회의', attendees: [{ self: true, responseStatus: 'declined' }], start: { dateTime: '2026-12-03T19:30:00+09:00' }, end: { dateTime: '2026-12-03T20:00:00+09:00' } },
+    { id: 'dinner', status: 'confirmed', summary: '저녁', start: { dateTime: '2026-12-03T20:00:00+09:00' }, end: { dateTime: '2026-12-03T21:00:00+09:00' } }
+  ];
+  const g = fakeWorld(() => SE, { now: () => t });
+  const key = g.ctx.post({ op: 'hello' }).key;
+  const a = g.addReceiver(), b = g.addReceiver();
+  const sa = g.ctx.post({ op: 'subscribe', key, subscription: a.sub, origin: 'https://someone.github.io', prefs: { morning: true, start: true } });
+  assert.strictEqual(sa.version, 2);
+  g.ctx.post({ op: 'subscribe', key, subscription: b.sub, origin: 'https://someone.github.io', prefs: { morning: true, start: false } });
+  const mins = g.triggers.filter(x => x.fn === 'startTick');
+  assert.strictEqual(mins.length, 1); assert.strictEqual(mins[0].kind, 'minutes'); assert.strictEqual(mins[0].n, 1);
+  g.ctx.startTick();
+  assert.strictEqual(g.pushed.length, 0, 'nothing before 19:30');
+  t = Date.UTC(2026, 11, 3, 10, 30, 10); // 19:30:10
+  g.ctx.startTick();
+  assert.strictEqual(g.pushed.length, 1, JSON.stringify(g.pushed.map(x => x.msg)));
+  assert.strictEqual(g.pushed[0].url, a.sub.endpoint, 'only the phone that wants start alerts');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(g.pushed[0].msg)), { title: '레이저제모', body: '19:30 시작 · 강남역', tag: 'start-laser@' + Date.parse('2026-12-03T19:30:00+09:00'), url: './?today=1' });
+  t += 60000; g.ctx.startTick();
+  assert.strictEqual(g.pushed.length, 1, 'no repeat');
+  // a missed minute is caught up, but not after 10 minutes
+  t = Date.UTC(2026, 11, 3, 11, 3); g.ctx.startTick(); // 20:03
+  assert.strictEqual(g.pushed.length, 2); assert.strictEqual(g.pushed[1].msg.title, '저녁');
+  // the morning push still goes to both phones
+  t = Date.UTC(2026, 11, 3, 23, 0, 20); g.ctx.morningPush();
+  assert.strictEqual(g.pushed.filter(x => x.msg.title.startsWith('오늘 일정')).length, 0, 'no events on 12/4 in this list -> no push');
+  // nobody wants start alerts -> the minute trigger goes away
+  g.ctx.post({ op: 'subscribe', key, subscription: a.sub, origin: 'https://someone.github.io', prefs: { morning: true, start: false } });
+  assert.strictEqual(g.triggers.filter(x => x.fn === 'startTick').length, 0);
+});
+
+test('a change saved from the app makes start alerts re-read the calendar', () => {
+  let t = Date.UTC(2026, 11, 3, 10, 0);
+  let SE = [];
+  const g = fakeWorld(() => SE, { now: () => t });
+  const key = g.ctx.post({ op: 'hello' }).key;
+  const a = g.addReceiver();
+  g.ctx.post({ op: 'subscribe', key, subscription: a.sub, origin: 'https://someone.github.io' }); // old app: no prefs -> both on
+  g.ctx.startTick();
+  SE = [{ id: 'new', status: 'confirmed', summary: '새 약속', start: { dateTime: '2026-12-03T19:02:00+09:00' }, end: { dateTime: '2026-12-03T20:00:00+09:00' } }];
+  g.ctx.post({ op: 'cal', key, requests: [{ method: 'PATCH', path: 'calendars/primary/events/new', body: { summary: '새 약속' } }] });
+  t = Date.UTC(2026, 11, 3, 10, 2, 5); g.ctx.startTick();
+  assert.strictEqual(g.pushed.length, 1);
+  assert.strictEqual(g.pushed[0].msg.title, '새 약속');
+});
+
 test('checkSetup says how to fix a switched-off Calendar API', () => {
   const g = makeGas({ fetch: req => req.url.includes('/calendars/primary')
     ? { code: 403, text: JSON.stringify({ error: { code: 403, message: 'Google Calendar API has not been used in project 123 before or it is disabled.', status: 'PERMISSION_DENIED', details: [{ reason: 'SERVICE_DISABLED' }] } }) }

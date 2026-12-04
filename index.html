@@ -452,10 +452,10 @@ header{min-height:52px;padding-top:22px;margin-bottom:12px}
 <div id="st" hidden>
   <div id="stBox" role="dialog" aria-label="설정">
     <div class="qnav"><button type="button" class="nb" id="stDone" aria-label="닫기" title="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button><b>설정</b><span></span></div>
-    <p class="sech">아침 알림</p>
+    <p class="sech">알림</p>
     <div class="grp">
-      <div class="cellr"><span>매일 8시 오늘 일정</span><label class="sw"><input type="checkbox" id="stPush" aria-label="매일 8시 오늘 일정 알림"><span></span></label></div>
-      <button type="button" class="rowbtn" id="stTest">지금 시험 알림 보내기</button>
+      <div class="cellr"><span>아침 8시 오늘 일정</span><label class="sw"><input type="checkbox" id="stPush" aria-label="아침 8시 오늘 일정 알림"><span></span></label></div>
+      <div class="cellr"><span>일정 시작할 때</span><label class="sw"><input type="checkbox" id="stStart" aria-label="일정 시작할 때 알림"><span></span></label></div>
     </div>
     <p class="qhint" id="stPushHint"></p>
     <p id="stErr" hidden></p>
@@ -465,7 +465,6 @@ header{min-height:52px;padding-top:22px;margin-bottom:12px}
       <button type="button" class="rowbtn" id="stCopy">다른 기기용 연결 주소 복사</button>
       <button type="button" class="rowbtn red" id="stOff">연결 끊기</button>
     </div>
-    <p class="qhint" id="stVer"></p>
   </div>
 </div>
 <div id="setup" hidden>
@@ -1422,40 +1421,55 @@ $("suGo").onclick = async () => {
 function stFail(t){ $("stErr").textContent = t || ""; $("stErr").hidden = !t; }
 async function paintSettings(){
   $("stEmail").textContent = (conn && conn.email) || "—";
-  $("stVer").textContent = "버전 " + APP_VERSION + (conn && conn.ver ? " · 연결 프로그램 " + conn.ver : "");
-  const sw = $("stPush"), hint = $("stPushHint");
+  const mo = $("stPush"), st = $("stStart"), hint = $("stPushHint");
   if (!pushCapable()) {
-    sw.checked = false; sw.disabled = true; $("stTest").disabled = true;
+    mo.checked = st.checked = false; mo.disabled = st.disabled = true;
     hint.textContent = isIOS ? "홈 화면에 추가한 앱에서만 알림을 켤 수 있어요." : "이 브라우저에서는 알림을 받을 수 없어요.";
     return;
   }
   let sub = null; try { sub = swReg && await swReg.pushManager.getSubscription(); } catch (x) {}
   const perm = Notification.permission, on = !!(pushState.on && sub && perm === "granted");
-  sw.disabled = stBusy || !connected; sw.checked = on; $("stTest").disabled = stBusy || !on;
-  hint.textContent = perm === "denied" ? "알림이 막혀 있어요. 아이폰 설정 → 알림 → 캘린더에서 허용해 주세요."
-    : on ? "매일 아침 8시에 그날 일정을 알려드려요. 일정이 없는 날엔 보내지 않아요."
-    : "켜면 매일 아침 8시에 그날 일정을 알려드려요. 일정이 없는 날엔 보내지 않아요.";
+  const w = { morning: on && pushState.morning !== false, start: on && pushState.start !== false };
+  mo.disabled = st.disabled = stBusy || !connected;
+  if (stBusy) return;
+  mo.checked = w.morning; st.checked = w.start;
+  hint.textContent = perm === "denied" ? "알림이 꺼져 있어요. 아이폰 설정 → 알림 → 캘린더에서 허용해 주세요."
+    : w.start && conn && (conn.ver || 0) < 2 ? "일정 시작 알림은 Apps Script를 업데이트한 뒤부터 받을 수 있어요."
+    : w.morning && w.start ? "매일 아침 8시에 하루 일정을 정리해 드리고, 일정이 시작될 때 다시 알려드려요."
+    : w.morning ? "매일 아침 8시에 오늘 일정을 알려드려요. 일정이 없는 날에는 알림을 보내지 않아요."
+    : w.start ? "시간이 정해진 일정이 시작될 때 알려드려요."
+    : "아침 8시 일정 브리핑과 일정 시작 알림을 받을 수 있어요.";
 }
-function openSettings(){ closeMp(); stFail(""); resetOff(); $("st").hidden = false; paintSettings(); }
+function openSettings(){
+  closeMp(); stFail(""); resetOff(); $("st").hidden = false; paintSettings();
+  if (connected && (conn.ver || 0) < 2) // the phone's note of the Apps Script version may be old
+    api("status", {}, { timeout: 20000 }).then(j => { if (j && j.version && conn) { conn.ver = j.version; LS.set("cal.conn", conn); if (!$("st").hidden) paintSettings(); } }).catch(() => {});
+}
 function closeSettings(){ $("st").hidden = true; }
 $("menuBtn").onclick = openSettings;
 $("stDone").onclick = closeSettings;
 $("st").addEventListener("click", e => { if (e.target === $("st")) closeSettings(); });
 const subOpts = () => ({ userVisibleOnly: true, applicationServerKey: b64uBytes(conn.vapid) });
-async function registerSub(sub){
-  await api("subscribe", { subscription: sub.toJSON(), origin: location.origin, device: deviceName() });
-  pushState = { on: true, endpoint: sub.endpoint, t: Date.now() }; LS.set("cal.push", pushState);
+const savedPrefs = () => ({ morning: pushState.morning !== false, start: pushState.start !== false });
+async function registerSub(sub, prefs){
+  const j = await api("subscribe", { subscription: sub.toJSON(), origin: location.origin, device: deviceName(), prefs });
+  if (j && j.version && conn) { conn.ver = j.version; LS.set("cal.conn", conn); }
+  pushState = { on: true, endpoint: sub.endpoint, t: Date.now(), morning: prefs.morning, start: prefs.start }; LS.set("cal.push", pushState);
 }
 function pushErr(err){
   if (err && err.name === "NotAllowedError") return "알림을 허용해야 켤 수 있어요. 아이폰 설정 → 알림 → 캘린더에서 허용해 주세요.";
   if (err instanceof ApiError) return errText(err);
   return "알림을 켜지 못했어요. 잠시 뒤 다시 해 주세요." + (err && err.message ? " (" + err.message + ")" : "");
 }
-$("stPush").addEventListener("change", () => {
-  const sw = $("stPush"); stFail("");
-  if (sw.checked) {
-    if (!swReg || !conn || !conn.vapid) { sw.checked = false; stFail("앱이 아직 준비 중이에요. 잠시 뒤 다시 켜 주세요."); return; }
-    stBusy = true; sw.disabled = true; $("stPushHint").textContent = "알림을 켜는 중…";
+function onPushSwitch(e){
+  const sw = e.target; stFail("");
+  const prefs = { morning: $("stPush").checked, start: $("stStart").checked };
+  const done = (sw.id === "stPush" ? "아침 알림" : "일정 시작 알림") + (sw.checked ? "을 켰어요" : "을 껐어요");
+  const wasOn = pushState.on;
+  if (prefs.morning || prefs.start) {
+    if (!swReg || !conn || !conn.vapid) { sw.checked = !sw.checked; stFail("앱이 아직 준비 중이에요. 잠시 뒤 다시 켜 주세요."); return; }
+    stBusy = true; $("stPush").disabled = $("stStart").disabled = true;
+    if (!wasOn) $("stPushHint").textContent = "알림을 켜는 중…";
     let p; // must start inside the tap, or iOS refuses
     try { p = swReg.pushManager.subscribe(subOpts()); } catch (x) { p = Promise.reject(x); }
     p.catch(async err => {
@@ -1465,32 +1479,24 @@ $("stPush").addEventListener("change", () => {
       await old.unsubscribe();
       return swReg.pushManager.subscribe(subOpts());
     })
-      .then(registerSub)
-      .then(() => toast("아침 알림을 켰어요"))
-      .catch(err => { pushState = { on: false }; LS.set("cal.push", pushState); stFail(pushErr(err)); })
+      .then(sub => registerSub(sub, prefs))
+      .then(() => toast(done))
+      .catch(err => {
+        if (!wasOn || (err && err.name === "NotAllowedError")) { pushState = { on: false }; LS.set("cal.push", pushState); }
+        stFail(pushErr(err));
+      })
       .finally(() => { stBusy = false; paintSettings(); });
   } else {
-    stBusy = true; sw.disabled = true;
+    stBusy = true; $("stPush").disabled = $("stStart").disabled = true;
     (async () => {
       const sub = swReg && await swReg.pushManager.getSubscription();
       if (sub) { try { await api("unsubscribe", { endpoint: sub.endpoint }); } catch (x) {} try { await sub.unsubscribe(); } catch (x) {} }
-      pushState = { on: false }; LS.set("cal.push", pushState); toast("아침 알림을 껐어요");
+      pushState = { on: false }; LS.set("cal.push", pushState); toast(done);
     })().catch(err => stFail(pushErr(err))).finally(() => { stBusy = false; paintSettings(); });
   }
-});
-$("stTest").onclick = async () => {
-  const b = $("stTest"); if (b.disabled) return;
-  stFail(""); b.disabled = true; b.textContent = "보내는 중…";
-  try {
-    await api("testPush", { endpoint: pushState.endpoint || "" }, { timeout: 45000 });
-    toast("시험 알림을 보냈어요");
-  } catch (e) {
-    const r = e && e.data && e.data.results && e.data.results[0];
-    stFail(e && e.code === "no_subscription" ? "이 기기의 알림 등록이 없어요. 스위치를 껐다가 다시 켜 주세요."
-      : r ? "알림 서버가 받지 않았어요 (" + r.status + (r.info ? ", " + r.info.slice(0, 80) : "") + "). 스위치를 껐다가 다시 켜 보세요."
-      : errText(e));
-  } finally { b.textContent = "지금 시험 알림 보내기"; paintSettings(); }
-};
+}
+$("stPush").addEventListener("change", onPushSwitch);
+$("stStart").addEventListener("change", onPushSwitch);
 $("stCopy").onclick = async () => { if (conn && await copyText(conn.url + "#k=" + conn.key)) toast("복사했어요. 다른 기기의 연결 화면에 붙여넣으세요."); };
 function resetOff(){ const b = $("stOff"); b.textContent = "연결 끊기"; b.classList.remove("confirm"); clearTimeout(resetOff.h); }
 $("stOff").onclick = async () => {
@@ -1508,14 +1514,14 @@ $("stOff").onclick = async () => {
   for (const k in fresh) delete fresh[k];
   refresh(); showMsg(""); openSetup(true);
 };
-/* keep this phone registered for the 8 AM notification */
+/* keep this phone registered for notifications */
 async function resyncPush(){
   if (!connected || !pushState.on || !pushCapable() || Notification.permission !== "granted" || !swReg || !conn.vapid) return;
   if (Date.now() - (pushState.t || 0) < 3 * 864e5) return;
   try {
     let sub = await swReg.pushManager.getSubscription();
     if (!sub) sub = await swReg.pushManager.subscribe(subOpts());
-    await registerSub(sub);
+    await registerSub(sub, savedPrefs());
   } catch (x) {}
 }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("st").hidden) closeSettings(); });

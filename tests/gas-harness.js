@@ -51,6 +51,7 @@ function makeGas(opts = {}) {
     const b = {
       timeBased() { return b; },
       everyHours(n) { t.kind = 'hourly'; t.n = n; return b; },
+      everyMinutes(n) { t.kind = 'minutes'; t.n = n; return b; },
       at(d) { t.kind = 'at'; t.at = new Date(d.getTime()); return b; },
       inTimezone() { return b; },
       create() { t.id = ++trigSeq; triggers.push(t); return { getHandlerFunction: () => fn, getUniqueId: () => t.id }; }

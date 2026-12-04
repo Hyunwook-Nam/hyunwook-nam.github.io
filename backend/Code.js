@@ -4,6 +4,7 @@
  * 하는 일
  *  1) 아이폰 캘린더 앱이 내 구글 캘린더를 읽고 쓸 수 있게 이어 줍니다.
  *  2) 매일 아침 8시(한국 시간)에 그날 일정이 있으면 아이폰으로 알림을 보냅니다.
+ *  3) 시간이 정해진 일정은 시작 시각에 알림을 보냅니다 (1분마다 확인).
  *
  * 설치: 이 파일 전체를 Apps Script 편집기의 Code.gs에 붙여넣고
  *       배포 → 새 배포 → 웹 앱 (실행: 나, 액세스: 모든 사용자)로 배포하세요.
@@ -19,7 +20,8 @@
 
 var TZ = 'Asia/Seoul';      // 알림 기준 시간대
 var PUSH_HOUR = 8;          // 매일 알림 시각 (시)
-var BACKEND_VERSION = 1;
+var BACKEND_VERSION = 2;
+var START_LATE_MIN = 10;     // 일정 시작 알림: 늦어도 이 시간(분) 안이면 보냄
 var CAL_BASE = 'https://www.googleapis.com/calendar/v3/';
 
 /* ============================== 웹 앱 입구 ============================== */
@@ -153,6 +155,7 @@ function cal_(requests) {
     return o;
   });
   var resps = UrlFetchApp.fetchAll(list);
+  if (list.some(function (o) { return o.method !== 'get'; })) props_().setProperty('START_DIRTY', '1'); // 일정이 바뀌었으니 시작 알림 목록을 새로 읽기
   return resps.map(function (resp) {
     var code = resp.getResponseCode(), text = resp.getContentText(), body = null;
     if (text) { try { body = JSON.parse(text); } catch (x) { body = { raw: text.slice(0, 300) }; } }
@@ -190,14 +193,16 @@ function subscribe_(req, props) {
   var subs;
   try {
     subs = getSubs_(props).filter(function (x) { return x.endpoint !== s.endpoint; });
-    subs.push({ endpoint: s.endpoint, p256dh: k.p256dh, auth: k.auth, origin: origin, device: String(req.device || '').slice(0, 40), at: new Date().toISOString() });
+    var prefs = req.prefs || {};
+    subs.push({ endpoint: s.endpoint, p256dh: k.p256dh, auth: k.auth, origin: origin, device: String(req.device || '').slice(0, 40), at: new Date().toISOString(),
+      morning: prefs.morning !== false, start: prefs.start !== false });
     while (subs.length > 5) subs.shift();
     setSubs_(props, subs);
   } finally {
     lock.releaseLock();
   }
   ensureTriggers_();
-  return { ok: true, count: subs.length, next: props.getProperty('PLANNED_AT') || '' };
+  return { ok: true, count: subs.length, next: props.getProperty('PLANNED_AT') || '', version: BACKEND_VERSION };
 }
 
 function unsubscribe_(req, props) {
@@ -212,6 +217,7 @@ function unsubscribe_(req, props) {
     lock.releaseLock();
   }
   if (!subs.length) removeTriggers_();
+  else ensureStartTrigger_(subs);
   return { ok: true, count: subs.length };
 }
 
@@ -221,7 +227,7 @@ function status_(props) {
   return {
     ok: true,
     version: BACKEND_VERSION,
-    subs: getSubs_(props).map(function (x) { return { host: x.endpoint.split('/')[2], device: x.device, at: x.at }; }),
+    subs: getSubs_(props).map(function (x) { return { host: x.endpoint.split('/')[2], device: x.device, at: x.at, morning: x.morning !== false, start: x.start !== false }; }),
     next: props.getProperty('PLANNED_AT') || '',
     lastSentDate: props.getProperty('LAST_SENT_DATE') || '',
     lastPush: last,
@@ -234,7 +240,9 @@ function status_(props) {
 /* 매시간 실행: 8시 알림이 늦거나 빠졌으면 대신 보내고, 다음 8시 예약을 확인합니다. */
 function tick() {
   var props = props_();
-  if (!getSubs_(props).length) return;
+  var subs = getSubs_(props);
+  if (!subs.length) return;
+  ensureStartTrigger_(subs);
   var h = Number(Utilities.formatDate(new Date(), TZ, 'H'));
   if (h >= PUSH_HOUR && h < PUSH_HOUR + 3) {
     try { sendMorning_(props, false); } catch (err) { console.warn('tick send failed: ' + err); }
@@ -253,12 +261,21 @@ function ensureTriggers_() {
   var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'tick'; });
   if (!has) ScriptApp.newTrigger('tick').timeBased().everyHours(1).create();
   planNext_(props, true);
+  ensureStartTrigger_(getSubs_(props));
+}
+
+/* 일정 시작 알림을 받는 기기가 있으면 1분마다 도는 실행을 두고, 없으면 지웁니다. */
+function ensureStartTrigger_(subs) {
+  var want = subs.some(function (x) { return x.start !== false; });
+  var mine = ScriptApp.getProjectTriggers().filter(function (t) { return t.getHandlerFunction() === 'startTick'; });
+  if (want && !mine.length) ScriptApp.newTrigger('startTick').timeBased().everyMinutes(1).create();
+  if (!want) mine.forEach(function (t) { ScriptApp.deleteTrigger(t); });
 }
 
 function removeTriggers_() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     var f = t.getHandlerFunction();
-    if (f === 'tick' || f === 'morningPush') ScriptApp.deleteTrigger(t);
+    if (f === 'tick' || f === 'morningPush' || f === 'startTick') ScriptApp.deleteTrigger(t);
   });
   props_().deleteProperty('PLANNED_AT');
 }
@@ -300,7 +317,7 @@ function sendMorning_(props, force) {
   try {
     var today = kstDate_(new Date());
     if (!force && props.getProperty('LAST_SENT_DATE') === today) return { skipped: 'already' };
-    var subs = getSubs_(props);
+    var subs = getSubs_(props).filter(function (x) { return x.morning !== false; });
     if (!subs.length) return { skipped: 'no_subscription' };
     var events = todayEvents_(today);           // 실패하면 예외 → 다음 매시간 실행에서 다시 시도
     props.setProperty('LAST_SENT_DATE', today);
@@ -390,6 +407,64 @@ function buildMessage_(today, events) {
   return { title: '오늘 일정 ' + events.length + '개', body: lines.join('\n'), tag: 'today-' + today, url: './?today=1' };
 }
 
+/* ============================== 일정 시작 알림 ============================== */
+
+/* 1분마다 실행: 시간이 정해진 일정이 시작하면 알림을 보냅니다. */
+function startTick() {
+  var props = props_();
+  var subs = getSubs_(props).filter(function (x) { return x.start !== false; });
+  if (!subs.length) return;
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return;
+  try {
+    var now = Date.now();
+    var plan = startPlan_(props, now);
+    var sent = {};
+    try { sent = JSON.parse(props.getProperty('START_SENT') || '{}'); } catch (x) {}
+    var due = plan.filter(function (e) { return e.t <= now + 30000 && e.t > now - START_LATE_MIN * 60000 && !sent[e.k]; });
+    if (!due.length) return;
+    due.slice(0, 5).forEach(function (e) {
+      sent[e.k] = e.t;
+      var when = Utilities.formatDate(new Date(e.t), TZ, 'HH:mm');
+      pushAll_(props, subs, { title: e.title, body: when + ' 시작' + (e.loc ? ' · ' + e.loc : ''), tag: 'start-' + e.k, url: './?today=1' });
+    });
+    Object.keys(sent).forEach(function (k) { if (sent[k] < now - 2 * 864e5) delete sent[k]; });
+    props.setProperty('START_SENT', JSON.stringify(sent));
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* 앞으로 몇 시간 안에 시작하는 일정 목록 (5분마다, 또는 앱에서 일정을 바꾸면 새로 읽음) */
+function startPlan_(props, now) {
+  var c = null;
+  try { c = JSON.parse(props.getProperty('START_PLAN') || 'null'); } catch (x) {}
+  if (c && !props.getProperty('START_DIRTY') && now - c.at < 5 * 60000) return c.items;
+  props.deleteProperty('START_DIRTY');
+  var q = query_({
+    timeMin: new Date(now - START_LATE_MIN * 60000).toISOString(), timeMax: new Date(now + 6 * 3600000).toISOString(),
+    singleEvents: true, orderBy: 'startTime', maxResults: 100,
+    fields: 'items(id,status,summary,location,start,attendees(self,responseStatus))'
+  });
+  var r = UrlFetchApp.fetch(CAL_BASE + 'calendars/primary/events?' + q, {
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
+  });
+  if (r.getResponseCode() !== 200) return (c && c.items) || [];
+  var items = [];
+  ((JSON.parse(r.getContentText()).items) || []).forEach(function (e) {
+    if (!e || e.status === 'cancelled' || !e.start || !e.start.dateTime) return;   // 시간 없는(종일) 일정은 제외
+    if ((e.attendees || []).some(function (a) { return a.self && a.responseStatus === 'declined'; })) return;
+    var t = Date.parse(e.start.dateTime);
+    if (!(t > now - START_LATE_MIN * 60000)) return;
+    var title = String(e.summary || '(제목 없음)').replace(/\s+/g, ' ').trim();
+    var loc = String(e.location || '').replace(/\s+/g, ' ').trim();
+    items.push({ k: e.id + '@' + t, t: t, title: title.slice(0, 80), loc: loc.slice(0, 60) });
+  });
+  items = items.slice(0, 40);
+  props.setProperty('START_PLAN', JSON.stringify({ at: now, items: items }));
+  return items;
+}
+
 /* ============================== 알림 보내기 ============================== */
 
 function testPush_(req, props) {
@@ -470,7 +545,9 @@ function checkSetup() {
   Logger.log('구글 캘린더: ' + (info.error ? '문제 있음 (' + info.error + ')' + fix : '정상 (' + info.summary + ', ' + info.timeZone + ')'));
   var props = props_();
   Logger.log('휴대폰 앱 연결: ' + (props.getProperty('API_KEY') ? '연결됨' : '아직 안 됨'));
-  Logger.log('알림 받는 기기: ' + getSubs_(props).length + '대');
+  var subs = getSubs_(props);
+  Logger.log('알림 받는 기기: ' + subs.length + '대');
+  Logger.log('일정 시작 알림: ' + (ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'startTick'; }) ? '켜짐 (1분마다 확인)' : '꺼짐'));
   Logger.log('다음 알림 예약: ' + (props.getProperty('PLANNED_AT') ? Utilities.formatDate(new Date(props.getProperty('PLANNED_AT')), TZ, 'M월 d일 HH:mm') : '없음'));
 }
 
@@ -481,7 +558,7 @@ function sendTestNow() {
 
 function resetConnection() {
   var props = props_();
-  ['API_KEY', 'KEY_AT', 'KEY_USED', 'SUBS', 'LAST_PUSH', 'LAST_SENT_DATE'].forEach(function (k) { props.deleteProperty(k); });
+  ['API_KEY', 'KEY_AT', 'KEY_USED', 'SUBS', 'LAST_PUSH', 'LAST_SENT_DATE', 'START_PLAN', 'START_SENT', 'START_DIRTY'].forEach(function (k) { props.deleteProperty(k); });
   removeTriggers_();
   Logger.log('연결을 초기화했어요. 휴대폰 앱에서 연결 주소를 다시 붙여넣어 주세요.');
 }
