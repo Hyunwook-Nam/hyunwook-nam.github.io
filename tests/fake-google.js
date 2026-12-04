@@ -40,7 +40,7 @@ function makeWorld(seed) {
       if (u.hostname === 'www.googleapis.com') {
         const p = decodeURIComponent(u.pathname.replace('/calendar/v3/', ''));
         log.push({ method: req.method, path: p, query: Object.fromEntries(u.searchParams), body: req.body ? JSON.parse(req.body.toString()) : null });
-        if (world.failNext > 0) { world.failNext--; return { code: 503, text: '{"error":{"code":503,"message":"backend"}}' }; }
+        if (world.failNext > 0) { world.failNext--; const c = world.failCode || 503; return { code: c, text: JSON.stringify({ error: { code: c, message: c === 400 ? 'Bad Request' : 'backend' } }) }; }
         if (p === 'calendars/primary') return { code: 200, text: JSON.stringify({ summary: 'tester@gmail.com', timeZone: 'Asia/Seoul' }) };
         const m = /^calendars\/([^/]+)\/events(?:\/([^/]+))?$/.exec(p);
         if (!m) return { code: 404, text: '{"error":{"code":404}}' };

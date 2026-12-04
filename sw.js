@@ -1,5 +1,5 @@
 /* 캘린더 앱 서비스 워커: 오프라인으로 열기 + 아침 알림 표시 */
-const VERSION = "2026-12-04.2";
+const VERSION = "2026-12-04.3";
 const CACHE = "cal-" + VERSION;
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/icon.svg"];
 

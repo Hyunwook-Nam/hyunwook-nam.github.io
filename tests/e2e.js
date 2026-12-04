@@ -47,7 +47,7 @@ async function routeBackend(ctx) {
     calls++;
     if (req.method() !== 'POST') return route.fulfill({ status: 200, body: '{}' });
     const text = world.g.ctx.doPost({ postData: { contents: req.postData() } }).text;
-    await new Promise(r => setTimeout(r, 120)); // a little Apps Script latency
+    await new Promise(r => setTimeout(r, 120 + (world.slow || 0))); // a little Apps Script latency
     await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: text });
   });
 }
@@ -67,6 +67,11 @@ async function snap(pg, name, calm) {
   ]));
   await pg.waitForTimeout(100);
   await pg.screenshot({ path: path.join(OUT, name) });
+}
+// saving now happens after the sheet closes, so wait for the fake Google to see it
+async function until(fn, ms = 8000) {
+  const t0 = Date.now();
+  while (!fn()) { if (Date.now() - t0 > ms) throw new Error('timed out waiting for ' + fn); await new Promise(r => setTimeout(r, 40)); }
 }
 async function step(name, fn) {
   try { await fn(); console.log('ok  -', name); }
@@ -136,7 +141,8 @@ async function step(name, fn) {
   await step('settings sheet: notifications explained as home-screen only in Safari', async () => {
     await page.click('#menuBtn');
     await page.waitForSelector('#st:not([hidden])');
-    assert(await page.isDisabled('#stPush'));
+    assert(await page.isDisabled('#stPush')); assert(await page.isDisabled('#stStart'));
+    assert.strictEqual(await page.locator('#stTest').count(), 0, 'test button removed');
     assert((await page.textContent('#stPushHint')).includes('홈 화면'));
     assert.strictEqual(await page.textContent('#stEmail'), 'tester@gmail.com');
     await snap(page, '04-settings-safari.png');
@@ -162,6 +168,7 @@ async function step(name, fn) {
     await snap(page, '06-edit.png', true);
     await page.click('#qaSave');
     await page.waitForSelector('#qa', { state: 'hidden' });
+    await page.waitForSelector('#toast:not([hidden]) >> text=수정했어요');
     const w = world.log.filter(l => l.method === 'PATCH');
     assert.strictEqual(w.length, 1); assert.strictEqual(w[0].path, 'calendars/primary/events/rec1_20261215');
     assert.deepStrictEqual(Object.keys(w[0].body), ['description'], 'only the memo is sent');
@@ -195,6 +202,7 @@ async function step(name, fn) {
     await page.fill('#qmT1', '14:00');
     await page.click('#qmSave');
     await page.waitForSelector('#qm', { state: 'hidden' });
+    await until(() => world.events.find(e => e.id === 'a2').start.dateTime);
     let ev = world.events.find(e => e.id === 'a2');
     assert.strictEqual(ev.start.dateTime, '2026-12-07T14:00:00'); assert(!('date' in ev.start), 'date cleared');
     await page.waitForSelector('.day[data-key="2026-12-07"] .ev[data-eid="a2"]');
@@ -203,6 +211,7 @@ async function step(name, fn) {
     await page.click('#qmTimeOn', { force: true });
     await page.click('#qmSave');
     await page.waitForSelector('#qm', { state: 'hidden' });
+    await until(() => world.events.find(e => e.id === 'a2').start.date);
     ev = world.events.find(e => e.id === 'a2');
     assert.strictEqual(ev.start.date, '2026-12-07'); assert.strictEqual(ev.end.date, '2026-12-08'); assert(!('dateTime' in ev.start), 'dateTime cleared');
   });
@@ -216,8 +225,13 @@ async function step(name, fn) {
     await page.waitForSelector('#qkHint:not([hidden])');
     await snap(page, '08-oneline.png');
     world.log.length = 0;
+    world.slow = 2500;
     await page.click('#qaSave');
     await page.waitForSelector('#qa', { state: 'hidden' });
+    await page.waitForSelector('.ev.pend >> text=친구 저녁', { timeout: 1500 }); // shows at once, faded while Google saves
+    await snap(page, '08b-saving.png');
+    world.slow = 0;
+    await page.waitForSelector('#toast:not([hidden]) >> text=추가했어요', { timeout: 8000 });
     const post = world.log.find(l => l.method === 'POST');
     assert.strictEqual(post.body.summary, '친구 저녁');
     assert(/T19:00:00$/.test(post.body.start.dateTime), post.body.start.dateTime);
@@ -239,6 +253,7 @@ async function step(name, fn) {
     await page.fill('#qaTitle', '연말 휴가');
     await page.click('#qaSave');
     await page.waitForSelector('#qa', { state: 'hidden' });
+    await until(() => world.events.some(e => e.summary === '연말 휴가'));
     const ev = world.events.find(e => e.summary === '연말 휴가');
     assert.deepStrictEqual([ev.start.date, ev.end.date], ['2026-12-21', '2026-12-24']);
     await page.waitForSelector('.bar >> text=연말 휴가');
@@ -249,23 +264,39 @@ async function step(name, fn) {
     assert((await page.textContent('#qmDel')).includes('한 번 더'));
     await page.click('#qmDel');
     await page.waitForSelector('#qm', { state: 'hidden' });
-    assert(!world.events.some(e => e.summary === '연말 휴가'));
+    await until(() => !world.events.some(e => e.summary === '연말 휴가'));
     await page.waitForSelector('.bar >> text=연말 휴가', { state: 'detached' });
   });
-  await step('busy day shows "+n개 더"', async () => {
+  await step('busy day shows a short "+2"', async () => {
     await page.evaluate(() => document.querySelector('.day[data-key="2026-12-18"]').scrollIntoView({ block: 'center' }));
-    assert((await page.textContent('.day[data-key="2026-12-18"] .more')).includes('개 더'));
+    assert.match(await page.textContent('.day[data-key="2026-12-18"] .more'), /^\+\d+$/);
   });
-  await step('Google error on save is shown, nothing lost', async () => {
+  await step('Google refuses a new event: the sheet comes back with what was typed', async () => {
     await page.evaluate(() => document.querySelector('.day[data-key="2026-12-04"]').scrollIntoView({ block: 'center' }));
     await tapAt('.day[data-key="2026-12-04"]');
     await page.click('#dcAdd');
     await page.fill('#qaTitle', '실패할 일정');
+    world.failNext = 1; world.failCode = 400;
+    await page.click('#qaSave');
+    await page.waitForSelector('#qaErr:not([hidden])', { timeout: 8000 });
+    assert((await page.textContent('#qaErr')).includes('거절했어요'), await page.textContent('#qaErr'));
+    assert.strictEqual(await page.inputValue('#qaTitle'), '실패할 일정', 'typed text kept');
+    assert.strictEqual(await page.locator('.ev >> text=실패할 일정').count(), 0, 'faded copy removed');
+    await page.click('#qaCancel');
+    world.failCode = 0;
+  });
+  await step('Google error with unknown outcome: banner, calendar re-checked', async () => {
+    await page.click('#dcAdd');
+    await page.fill('#qaTitle', '모르는 결과');
     world.failNext = 1;
     await page.click('#qaSave');
-    await page.waitForSelector('#qaErr:not([hidden])');
-    assert((await page.textContent('#qaErr')).includes('확실하지 않아요'));
-    await page.click('#qaCancel');
+    await page.waitForSelector('#msg:not([hidden]) >> text=확실하지 않아요', { timeout: 8000 });
+    assert.strictEqual(await page.isHidden('#qa'), true);
+    await page.waitForSelector('#dc', { state: 'hidden' }); // the day card steps aside so the message is seen
+    await page.waitForSelector('.ev >> text=모르는 결과', { state: 'detached' });
+    await snap(page, '08c-unsure.png');
+    await page.click('#msg button');
+    await page.waitForSelector('#msg', { state: 'hidden' });
     await page.evaluate(() => { document.getElementById('dc').hidden = true; });
   });
   await step('offline restart: app opens from the phone, last events still there', async () => {
@@ -328,26 +359,42 @@ async function step(name, fn) {
     await p2.waitForSelector('#st:not([hidden])', { timeout: 5000 }); // first connect offers notifications
     await snap(p2, '11-settings-standalone.png');
   });
-  await step('turn on 8 AM notifications, then send a test push that decrypts', async () => {
+  await step('turn on 8 AM notifications; a push to this phone decrypts', async () => {
     await p2.click('#stPush', { force: true });
     await p2.waitForSelector('#toast:not([hidden]) >> text=아침 알림을 켰어요', { timeout: 8000 });
+    assert.strictEqual(await p2.isChecked('#stStart'), false, 'only the switch that was tapped');
     const appKey = await p2.evaluate(() => window.__appKey);
     assert.strictEqual(Buffer.from(appKey, 'base64').toString('base64url'), world.g.store.VAPID_PUB, 'subscribed with the server key');
     const subs = JSON.parse(world.g.store.SUBS);
     assert.strictEqual(subs.length, 1); assert.strictEqual(subs[0].origin, '', 'plain-http test origin is not used as the VAPID subject');
+    assert.strictEqual(subs[0].morning, true); assert.strictEqual(subs[0].start, false);
     assert(world.g.triggers.some(t => t.fn === 'tick') && world.g.triggers.some(t => t.fn === 'morningPush'), 'daily schedule created');
-    assert(await p2.isEnabled('#stTest'));
-    await p2.click('#stTest');
-    await p2.waitForSelector('#toast:not([hidden]) >> text=시험 알림을 보냈어요', { timeout: 8000 });
+    assert(!world.g.triggers.some(t => t.fn === 'startTick'), 'no minute check while nobody wants start alerts');
+    const key = await p2.evaluate(() => JSON.parse(localStorage.getItem('cal.conn')).key);
+    const r = JSON.parse(world.g.ctx.doPost({ postData: { contents: JSON.stringify({ op: 'testPush', key, endpoint: SUB.endpoint }) } }).text);
+    assert(r.ok, JSON.stringify(r));
     const last = world.pushes[world.pushes.length - 1];
     const msg = JSON.parse(ece.decrypt(last.body, { version: 'aes128gcm', privateKey: rcv, authSecret: auth }).toString());
     assert(msg.title === '오늘 일정 1개' && msg.body === '15:00 치과', JSON.stringify(msg));
-    await snap(p2, '12-settings-on.png');
     // (showing the notification itself is covered by tests/sw.test.js; headless Chromium blocks notifications)
   });
-  await step('turning notifications off unregisters this phone', async () => {
+  await step('turn on alerts when an event starts', async () => {
+    await p2.click('#stStart', { force: true });
+    await p2.waitForSelector('#toast:not([hidden]) >> text=일정 시작 알림을 켰어요', { timeout: 8000 });
+    const subs = JSON.parse(world.g.store.SUBS);
+    assert.strictEqual(subs.length, 1, 'same phone, updated'); assert.strictEqual(subs[0].start, true); assert.strictEqual(subs[0].morning, true);
+    assert(world.g.triggers.some(t => t.fn === 'startTick'), 'minute check created');
+    assert((await p2.textContent('#stPushHint')).includes('시작될 때'));
+    await snap(p2, '12-settings-on.png', true);
+  });
+  await step('turning both switches off unregisters this phone', async () => {
     await p2.click('#stPush', { force: true });
     await p2.waitForSelector('#toast:not([hidden]) >> text=아침 알림을 껐어요', { timeout: 8000 });
+    let subs = JSON.parse(world.g.store.SUBS);
+    assert.strictEqual(subs.length, 1); assert.strictEqual(subs[0].morning, false); assert.strictEqual(subs[0].start, true);
+    await p2.waitForSelector('#toast', { state: 'hidden', timeout: 5000 });
+    await p2.click('#stStart', { force: true });
+    await p2.waitForSelector('#toast:not([hidden]) >> text=일정 시작 알림을 껐어요', { timeout: 8000 });
     assert.strictEqual(JSON.parse(world.g.store.SUBS).length, 0);
     assert.strictEqual(world.g.triggers.length, 0);
   });

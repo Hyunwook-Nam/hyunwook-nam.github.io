@@ -261,7 +261,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%;touch-action:manipulati
 /* the phone's own font does its own tracking, so no extra letter-spacing */
 body{letter-spacing:normal}
 h1{font-size:34px;line-height:41px;letter-spacing:normal}
-header{min-height:52px;padding-top:22px;margin-bottom:12px}
+header{min-height:52px;padding-top:6px;margin-bottom:12px}
 
 /* round glass buttons */
 #menuBtn,.qnav .nb{width:44px;height:44px;min-width:44px;padding:0;border-radius:50%;display:inline-grid;place-items:center;color:#1c1c1e;background:rgba(255,255,255,.78);-webkit-backdrop-filter:blur(14px) saturate(1.8);backdrop-filter:blur(14px) saturate(1.8);box-shadow:0 0 0 .5px rgba(0,0,0,.06),0 2px 12px rgba(0,0,0,.09);transition:transform .15s;font-size:0}
@@ -368,6 +368,26 @@ header{min-height:52px;padding-top:22px;margin-bottom:12px}
 #qmBox{padding-bottom:0}
 #qmBox .grp:last-of-type{margin-bottom:16px}
 #qmBox #qmErr{margin:-4px 16px 18px}
+
+/* saving happens in the background: an event shows faded until Google has it */
+.ev.pend,.bar.pend,#dcList li.pend{opacity:.5}
+
+/* new-event sheet: leaves room at the top; the X / title / check row stays put while the rest scrolls */
+#qaForm{max-height:calc(100% - env(safe-area-inset-top,0px) - 80px);overscroll-behavior:contain}
+#qaForm .qnav{position:sticky;top:0;z-index:2;height:auto;margin:0 -16px 18px;padding:14px 16px 8px;background:var(--grp)}
+
+/* day card: only as tall as what is in it */
+.dcbox{flex:0 1 auto;display:flex;flex-direction:column;min-height:0;padding:4px 18px 80px}
+#dcList{flex:0 1 auto;min-height:0;max-height:none;padding-bottom:0}
+#dcList .empty{padding:14px 0 6px;color:var(--label2)}
+.dcbox{min-height:min(380px,100%)}
+
+
+/* iOS 26 blurs a band under the status bar; keep the month title below it */
+header{padding-top:22px}
+
+/* "+2": short and centred under the day (user, 2026-12-04) */
+.more{text-align:center;padding-left:0}
 </style>
 </head>
 <body>
@@ -614,14 +634,14 @@ function fillWeek(row){
     const evs = singlesFor(key), hidden = placed.filter(p => p.lane >= MAXL && p.c0 <= i && p.c1 >= i).length;
     const MAX = Math.max(1, (isNarrow() ? 3 : 4) - nl);
     evs.slice(0, MAX).forEach(e => {
-      const r = el("div", "ev"); r.style.setProperty("--c", e.color); r.dataset.eid = e.id; EVMAP[e.id] = e;
+      const r = el("div", isPending(e.id) ? "ev pend" : "ev"); r.style.setProperty("--c", e.color); r.dataset.eid = e.id; EVMAP[e.id] = e;
       const dot = el("span", "dot"); dot.style.background = e.color; r.appendChild(dot);
       if (e.time) r.appendChild(el("span", "t", e.time));
       r.appendChild(el("span", "ti", e.title));
       cell.appendChild(r);
     });
     const extra = Math.max(0, evs.length - MAX) + hidden;
-    if (extra) cell.appendChild(el("div", "more", "+" + extra + "개 더"));
+    if (extra) cell.appendChild(el("div", "more", "+" + extra));
     const dots = el("div", "dots");
     evs.slice(0, 5).forEach(e => { const dt = el("span", "dot"); dt.style.background = e.color; dots.appendChild(dt); });
     cell.appendChild(dots);
@@ -636,7 +656,7 @@ function fillWeek(row){
     row.appendChild(t);
   });
   placed.filter(p => p.lane < MAXL).forEach(p => {
-    const b = el("div", "bar", p.x.title); b.dataset.eid = p.x.id; EVMAP[p.x.id] = p.x;
+    const b = el("div", isPending(p.x.id) ? "bar pend" : "bar", p.x.title); b.dataset.eid = p.x.id; EVMAP[p.x.id] = p.x;
     b.style.left = "calc(" + (p.c0 / 7 * 100) + "% + 2px)";
     b.style.width = "calc(" + ((p.c1 - p.c0 + 1) / 7 * 100) + "% - 4px)";
     b.style.top = "calc(" + topPx + "px + var(--lane) * " + p.lane + ")";
@@ -708,6 +728,7 @@ function renderCard(){
   if (!items.length) ul.appendChild(el("li", "empty", "일정이 없어요"));
   items.forEach(x => {
     const li = el("li"), sq = el("span", "sq"); sq.style.background = x.color; li.appendChild(sq);
+    if (isPending(x.id)) li.classList.add("pend");
     const nm = el("div", "nm", x.title);
     li.appendChild(nm);
     if (x.id && !x.id.startsWith("tmp_")) {
@@ -896,26 +917,14 @@ $("qmSave").onclick = async () => {
   const x = qmEv; if (!x || busy) return;
   const s = $("qmDate").value, e = ymd(addDays(dateOf(s), qmSpan)), timed = $("qmTimeOn").checked;
   const input = buildWhen(s, e, timed, $("qmT1").value, $("qmT2").value);
-  busy = true; qmPaint(); $("qmErr").hidden = true;
-  try {
-    applyLocal(x.id, await calWrite("PATCH", x.id, input));
-    busy = false; $("qm").hidden = true; qmEv = null; toast(s !== x.start ? kshort(s) + "로 옮겼어요" : "수정했어요");
-    await refreshMonths([x.start, x.end, s, e]);
-    if (!$("dc").hidden) renderCard();
-  } catch (err) { $("qmErr").textContent = writeErr(err, "수정"); $("qmErr").hidden = false; }
-  finally { busy = false; qmPaint(); }
+  $("qm").hidden = true; qmEv = null;
+  saveLater("PATCH", x.id, input, [x.start, x.end, s, e], s !== x.start ? kshort(s) + "로 옮겼어요" : "수정했어요", err => failNote(writeErr(err, "수정")));
 };
 $("qmDel").onclick = async () => {
   const b = $("qmDel"), x = qmEv; if (!x || busy) return;
   if (!b.classList.contains("confirm")) { b.classList.add("confirm"); b.textContent = x.rid ? "한 번 더 누르면 이 날짜 것만 삭제돼요" : "한 번 더 누르면 삭제돼요"; resetQmDel.h = setTimeout(resetQmDel, 4000); return; }
-  clearTimeout(resetQmDel.h); busy = true; b.textContent = "삭제하는 중…"; $("qmErr").hidden = true;
-  try {
-    await calWrite("DELETE", x.id); applyLocal(x.id, null);
-    busy = false; $("qm").hidden = true; qmEv = null; toast("삭제했어요");
-    await refreshMonths([x.start, x.end]);
-    if (!$("dc").hidden) renderCard();
-  } catch (err) { $("qmErr").textContent = writeErr(err, "삭제"); $("qmErr").hidden = false; }
-  finally { busy = false; resetQmDel(); }
+  clearTimeout(resetQmDel.h); resetQmDel(); $("qm").hidden = true; qmEv = null;
+  saveLater("DELETE", x.id, null, [x.start, x.end], "삭제했어요", err => failNote(writeErr(err, "삭제")));
 };
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("qm").hidden) closeQuick(); });
 
@@ -1049,15 +1058,8 @@ $("qaDel").onclick = async () => {
     resetDel.h = setTimeout(resetDel, 4000); return;
   }
   clearTimeout(resetDel.h);
-  const x = editing; busy = true; syncDates(); $("qaErr").hidden = true; b.textContent = "삭제하는 중…";
-  try {
-    await calWrite("DELETE", x.id); applyLocal(x.id, null);
-    busy = false; $("qa").hidden = true; toast("삭제했어요");
-    await refreshMonths([x.start, x.end]);
-    if (!$("dc").hidden) renderCard();
-  } catch (err) {
-    $("qaErr").textContent = writeErr(err, "삭제"); $("qaErr").hidden = false;
-  } finally { busy = false; resetDel(); syncDates(); }
+  const x = editing; resetDel(); $("qaErr").hidden = true; $("qa").hidden = true;
+  saveLater("DELETE", x.id, null, [x.start, x.end], "삭제했어요", err => failNote(writeErr(err, "삭제")));
 };
 function growMemo(){ const m = $("qaMemo"); m.style.height = "auto"; m.style.height = Math.min(180, Math.max(46, m.scrollHeight)) + "px"; }
 $("qaMemo").addEventListener("input", growMemo);
@@ -1103,33 +1105,18 @@ $("qaForm").addEventListener("submit", async ev => {
     if (!pickColor || pickColor === ed.colorId) delete input.colorId;
     if (!Object.keys(input).length) { $("qa").hidden = true; return; }
   }
-  busy = true; syncDates(); $("qaErr").hidden = true;
-  if (ed) {
-    try {
-      applyLocal(ed.id, await calWrite("PATCH", ed.id, input));
-      busy = false; $("qa").hidden = true; toast("수정했어요");
-      await refreshMonths([ed.start, ed.end, s, e]);
-      if (!$("dc").hidden) renderCard();
-    } catch (x) {
-      $("qaErr").textContent = writeErr(x, "수정"); $("qaErr").hidden = false;
-    } finally { busy = false; syncDates(); }
-    return;
-  }
-  try {
-    applyLocal(null, await calWrite("POST", null, stripNulls(input)));
-    busy = false; $("qa").hidden = true; toast("추가했어요");
-    if (!$("dc").hidden) { selected = s; renderCard(); markSel(); }
-    scrollToDate(addDays(dateOf(s), -7), true);
-    refreshMonths([s, e]);
-  } catch (x) {
-    const c = x && x.code;
-    $("qaErr").textContent = c === "offline" ? "인터넷에 연결되어 있지 않아 추가할 수 없어요."
-      : AUTHZ.includes(c) ? errText(x)
-      : c === "rejected" ? "구글 캘린더가 이 일정을 거절했어요. 입력을 확인해 주세요."
-      : "저장됐는지 확실하지 않아요. 달력에서 확인한 뒤 필요하면 다시 추가해 주세요.";
-    $("qaErr").hidden = false;
-  } finally { busy = false; syncDates(); }
+  $("qaErr").hidden = true; $("qa").hidden = true;
+  if (ed) { saveLater("PATCH", ed.id, input, [ed.start, ed.end, s, e], "수정했어요", (x, sure) => sheetFailed(x, sure, "수정")); return; }
+  if (!$("dc").hidden) { selected = s; markSel(); }
+  saveLater("POST", null, input, [s, e], "추가했어요", (x, sure) => sheetFailed(x, sure, "추가"));
+  scrollToDate(addDays(dateOf(s), -7), true);
 });
+/* Google did not take it: bring the sheet back with what was typed (or say so, if another sheet is open) */
+function sheetFailed(x, sure, verb){
+  const msg = writeErr(x, verb);
+  if (sure && $("qa").hidden && $("qm").hidden && $("st").hidden) { $("qa").hidden = false; $("qaErr").textContent = msg; $("qaErr").hidden = false; syncDates(); }
+  else failNote(msg);
+}
 $("fab").onclick = () => openAdd($("dc").hidden ? ymd(new Date()) : selected);
 
 /* ---------- Google Calendar, through the user's own Apps Script ---------- */
@@ -1201,6 +1188,40 @@ function applyLocal(oldId, raw){
   touched.forEach(k => { monthGen[k] = writeGen; evMonths[k] = indexEvents(evRaw[k]); });
   saveCache(); refresh();
 }
+/* ---- save in the background: the change shows at once, Google catches up; undone if Google refuses ---- */
+let inflight = 0;
+const pendingIds = new Set();
+const isPending = id => !!id && (id.startsWith("tmp_") || pendingIds.has(id));
+function rawById(id){ for (const k in evRaw) { const r = evRaw[k].find(e => e.id === id); if (r) return r; } return null; }
+function mergeRaw(base, input){
+  const r = JSON.parse(JSON.stringify(base));
+  for (const k in input) r[k] = k === "start" || k === "end" ? stripNulls(input[k]) : input[k];
+  return r;
+}
+async function saveLater(method, id, input, days, okText, onFail){
+  const before = id ? rawById(id) : null;
+  let localId = id;
+  if (method === "POST") { localId = "tmp_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); applyLocal(null, Object.assign({ id: localId, status: "confirmed" }, stripNulls(input))); }
+  else if (method === "PATCH") { if (before) { pendingIds.add(id); applyLocal(id, mergeRaw(before, input)); } }
+  else applyLocal(id, null);
+  if (!$("dc").hidden) renderCard();
+  inflight++;
+  try {
+    const saved = await calWrite(method, method === "POST" ? null : id, method === "POST" ? stripNulls(input) : input);
+    inflight--; pendingIds.delete(id);
+    applyLocal(localId, method === "DELETE" ? null : saved);
+    if (okText) toast(okText);
+    await refreshMonths(days);
+  } catch (err) {
+    inflight--; pendingIds.delete(id);
+    if (method === "POST") applyLocal(localId, null);
+    else if (before) applyLocal(id, before);
+    const c = err && err.code, sure = c === "offline" || c === "rejected" || AUTHZ.includes(c);
+    if (!sure) refreshMonths(days); // it may have gone through after all
+    onFail(err, sure);
+  }
+  if (!$("dc").hidden) renderCard();
+}
 function loadCache(){
   const c = LS.get("cal.cache", null);
   if (!c || c.v !== 1) return;
@@ -1219,9 +1240,11 @@ function saveCache(){
   }, 400);
 }
 function showMsg(text, btn, fn){
-  const m = $("msg"); m.textContent = text || ""; m.hidden = !text;
+  const m = $("msg"); m.textContent = text || ""; m.hidden = !text; delete m.dataset.note;
   if (text && btn) { const b = el("button", "", btn); b.type = "button"; b.onclick = fn; m.appendChild(b); }
 }
+// a save that failed after its sheet closed: say so on the calendar itself (the day card would hide it)
+function failNote(text){ if (!$("dc").hidden) closeCard(); showMsg(text, "확인", () => showMsg("")); $("msg").dataset.note = "1"; }
 const AUTHZ = ["unauthorized", "claimed", "not_connected", "calendar_auth"];
 function errText(err){
   switch (err && err.code) {
@@ -1274,14 +1297,14 @@ async function fetchJobs(jobs){
         items = items.concat((more.body && more.body.items) || []); tok = more.body && more.body.nextPageToken;
       }
       if (isM) {
-        if ((monthGen[k] || 0) > gen) continue; // a change was saved meanwhile; a newer load follows
+        if ((monthGen[k] || 0) > gen || inflight > 0) continue; // a change is being saved; a newer load follows
         evRaw[k] = items; evMonths[k] = indexEvents(items);
       } else { holRaw[k] = items; holYears[k] = indexHol(items); }
       fresh[j] = cacheT[j] = Date.now();
     }
     saveCache(); refresh();
     if (bad) { failAt = Date.now(); showMsg(bad.status === 401 || bad.status === 403 ? errText({ code: "calendar_auth" }) : "일정을 불러오지 못했어요.", "다시 시도", () => reload()); }
-    else showMsg("");
+    else if (!$("msg").dataset.note) showMsg(""); // a save problem stays until it is read
   } catch (e) { failAt = Date.now(); loadErr(e); }
   finally { jobs.forEach(j => loading.delete(j)); }
 }
